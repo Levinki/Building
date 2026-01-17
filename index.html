@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<title>Survival Minecraft Browser</title>
+<style>
+body{margin:0;overflow:hidden;font-family:'Press Start 2P',cursive;}
+#crosshair{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);color:white;z-index:100;font-size:20px;pointer-events:none;}
+#hud{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);width:500px;z-index:100;}
+.stats{display:flex;justify-content:space-between;}
+#hotbar{display:flex;justify-content:center;margin-top:8px;}
+.slot{width:40px;height:40px;border:2px solid #555;background:rgba(120,120,120,.6);display:flex;align-items:center;justify-content:center;font-size:18px;}
+.slot.active{border-color:white;}
+#totem{position:fixed;inset:0;display:none;align-items:center;justify-content:center;font-size:100px;background:rgba(255,215,0,.3);z-index:1000;}
+</style>
+</head>
+<body>
+<div id="totem">😇</div>
+<div id="crosshair">+</div>
+<div id="hud">
+  <div class="stats">
+    <div id="hearts"></div>
+    <div id="hunger"></div>
+  </div>
+  <div id="hotbar"></div>
+</div>
+
+<script type="module">
+import * as THREE from "https://cdn.skypack.dev/three@0.136.0";
+import { PointerLockControls } from "https://cdn.skypack.dev/three@0.136.0/examples/jsm/controls/PointerLockControls.js";
+
+/* ================== SCENE ================== */
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x7ec0ff);
+const camera = new THREE.PerspectiveCamera(75,innerWidth/innerHeight,0.1,1000);
+const renderer = new THREE.WebGLRenderer({antialias:true});
+renderer.setSize(innerWidth,innerHeight);
+document.body.appendChild(renderer.domElement);
+
+/* Licht */
+scene.add(new THREE.HemisphereLight(0xffffff,0x444444,1.5));
+const dirLight = new THREE.DirectionalLight(0xffffff,0.8);
+dirLight.position.set(10,20,10);
+scene.add(dirLight);
+
+/* Controls */
+const controls = new PointerLockControls(camera, document.body);
+document.body.addEventListener("click",()=>controls.lock());
+
+/* ================== PLAYER ================== */
+const player = { hp:20, hunger:20, hasTotem:true, pos:new THREE.Vector3(0,2,5), velocity:new THREE.Vector3(), onGround:false };
+
+/* ================== TEXTURES ================== */
+const loader = new THREE.TextureLoader();
+const textures = {
+  grass: loader.load('https://raw.githubusercontent.com/mrdoob/three.js/dev/examples/textures/grasslight-big.jpg'),
+  dirt: loader.load('https://raw.githubusercontent.com/mrdoob/three.js/dev/examples/textures/brick_diffuse.jpg'),
+  stone: loader.load('https://raw.githubusercontent.com/mrdoob/three.js/dev/examples/textures/stone.jpg'),
+  wood: loader.load('https://raw.githubusercontent.com/mrdoob/three.js/dev/examples/textures/wood.jpg'),
+  leaves: loader.load('https://raw.githubusercontent.com/mrdoob/three.js/dev/examples/textures/leaf.jpg'),
+  nether_portal: loader.load('https://raw.githubusercontent.com/mrdoob/three.js/dev/examples/textures/uv_grid_opengl.jpg'),
+  end_portal: loader.load('https://raw.githubusercontent.com/mrdoob/three.js/dev/examples/textures/uv_grid_opengl.jpg')
+};
+
+/* ================== VOXELS ================== */
+const voxels={};
+function addVoxel(x,y,z,type){
+  const geo = new THREE.BoxGeometry(1,1,1);
+  let mat;
+  if(textures[type]) mat = new THREE.MeshLambertMaterial({ map: textures[type] });
+  else mat = new THREE.MeshLambertMaterial({ color:0xff00ff });
+  const voxel = new THREE.Mesh(geo, mat);
+  voxel.position.set(x+0.5,y+0.5,z+0.5);
+  voxel.userData={type};
+  scene.add(voxel);
+  voxels[`${x}_${y}_${z}`] = voxel;
+  return voxel;
+}
+function removeVoxel(x,y,z){
+  const key=`${x}_${y}_${z}`;
+  if(voxels[key]){scene.remove(voxels[key]);delete voxels[key];}
+}
+
+/* ================== HOTBAR ================== */
+let hotbar = []; // Survival Mode = leer
+let offhand = {id:null};
+function drawHotbar(){
+  const hb=document.getElementById("hotbar"); hb.innerHTML="";
+  const off=document.createElement("div"); off.className="slot";
+  off.textContent=offhand.id==="shield"?"🛡️":"";
+  hb.appendChild(off);
+  hotbar.forEach((s,i)=>{
+    const d=document.createElement("div"); d.className="slot"+(i===0?" active":"");
+    hb.appendChild(d);
+  });
+}
+
+/* ================== HUD ================== */
+function updateHUD(){
+ document.getElementById("hearts").innerHTML="❤️".repeat(Math.ceil(player.hp/2));
+ document.getElementById("hunger").innerHTML="🍗".repeat(Math.ceil(player.hunger/2));
+ drawHotbar();
+}
+
+/* ================== WORLD ================== */
+for(let x=-20;x<20;x++){
+ for(let z=-20;z<20;z++){
+   addVoxel(x,0,z,"grass");
+   addVoxel(x,-1,z,"dirt");
+ }
+}
+function createTree(x,z){
+ for(let y=1;y<=4;y++) addVoxel(x,y,z,"wood");
+ for(let dx=-1;dx<=1;dx++){
+   for(let dy=4;dy<=6;dy++){
+     for(let dz=-1;dz<=1;dz++){
+       addVoxel(x+dx,dy,z+dz,"leaves");
+     }
+   }
+ }
+}
+for(let i=0;i<8;i++) createTree(Math.floor(Math.random()*30-15),Math.floor(Math.random()*30-15));
+
+addVoxel(5,1,5,"nether_portal");
+addVoxel(-5,1,-5,"end_portal");
+
+/* ================== MOBS ================== */
+const mobs=[];
+function spawnMob(x,y,z){
+ const geo=new THREE.BoxGeometry(0.6,1.8,0.6);
+ const mat=new THREE.MeshLambertMaterial({color:0x444444});
+ const mob=new THREE.Mesh(geo,mat);
+ mob.position.set(x,y,z);
+ mob.userData={hp:20};
+ scene.add(mob);
+ mobs.push(mob);
+}
+for(let i=0;i<5;i++) spawnMob(Math.random()*20-10,1,Math.random()*20-10);
+
+/* ================== INPUT ================== */
+const keys={};
+window.addEventListener("keydown",e=>keys[e.code]=true);
+window.addEventListener("keyup",e=>keys[e.code]=false);
+
+/* ================== AUTOSAVE ================== */
+function saveGame(){
+  const data={player:{x:player.pos.x,y:player.pos.y,z:player.pos.z,hp:player.hp,hunger:player.hunger},
+              voxels:Object.keys(voxels).map(k=>({pos:k,type:voxels[k].userData.type}))};
+  localStorage.setItem('minecraft-survival-save',JSON.stringify(data));
+}
+function loadGame(){
+  const data=JSON.parse(localStorage.getItem('minecraft-survival-save'));
+  if(!data) return;
+  player.pos.set(data.player.x,data.player.y,data.player.z);
+  player.hp=data.player.hp;
+  player.hunger=data.player.hunger;
+  for(const v of data.voxels){
+    const [x,y,z]=v.pos.split("_").map(Number);
+    addVoxel(x,y,z,v.type);
+  }
+}
+setInterval(saveGame,5000);
+loadGame();
+
+/* ================== ANIMATE ================== */
+function animate(){
+ requestAnimationFrame(animate);
+ if(controls.isLocked){
+   let f=0,r=0;
+   if(keys.KeyW) f+=0.1;if(keys.KeyS) f-=0.1;
+   if(keys.KeyD) r+=0.1;if(keys.KeyA) r-=0.1;
+   controls.moveForward(f); controls.moveRight(r);
+   player.velocity.y-=0.01;
+   player.pos.add(player.velocity);
+   const keyBelow=`${Math.floor(player.pos.x)}_${Math.floor(player.pos.y-0.1)}_${Math.floor(player.pos.z)}`;
+   player.onGround=voxels[keyBelow]?true:false;
+   if(player.onGround){player.velocity.y=0;player.pos.y=Math.floor(player.pos.y)+1;}
+   camera.position.copy(player.pos);
+ }
+ updateHUD();
+ renderer.render(scene,camera);
+}
+updateHUD();
+animate();
+</script>
+</body>
+</html>
